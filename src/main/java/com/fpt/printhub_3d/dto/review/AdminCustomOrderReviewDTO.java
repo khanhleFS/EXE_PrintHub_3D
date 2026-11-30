@@ -22,6 +22,8 @@ public record AdminCustomOrderReviewDTO(
         Short rating,
         String comment,
         List<String> imageUrls,
+        Boolean isPublic,
+        Instant publicUpdatedAt,
         Instant createdAt,
         Instant updatedAt
 ) {

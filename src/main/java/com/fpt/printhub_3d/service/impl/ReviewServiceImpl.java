@@ -45,6 +45,7 @@ public class ReviewServiceImpl implements ReviewService {
     private final PointWalletRepository pointWalletRepository;
     private final PointTransactionRepository pointTransactionRepository;
     private final PointWalletLockHelper pointWalletLockHelper;
+    private final CustomOrderReviewRepository customOrderReviewRepository;
     private final Clock clock;
 
     @Autowired
@@ -56,6 +57,7 @@ public class ReviewServiceImpl implements ReviewService {
             PointWalletRepository pointWalletRepository,
             PointTransactionRepository pointTransactionRepository,
             @Autowired(required = false) PointWalletLockHelper pointWalletLockHelper,
+            @Autowired(required = false) CustomOrderReviewRepository customOrderReviewRepository,
             @Autowired(required = false) Clock clock
     ) {
         this.reviewRepository = reviewRepository;
@@ -65,7 +67,22 @@ public class ReviewServiceImpl implements ReviewService {
         this.pointWalletRepository = pointWalletRepository;
         this.pointTransactionRepository = pointTransactionRepository;
         this.pointWalletLockHelper = pointWalletLockHelper;
+        this.customOrderReviewRepository = customOrderReviewRepository;
         this.clock = clock != null ? clock : Clock.systemUTC();
+    }
+
+    public ReviewServiceImpl(
+            ReviewRepository reviewRepository,
+            OrderRepository orderRepository,
+            OrderItemRepository orderItemRepository,
+            ProductRepository productRepository,
+            PointWalletRepository pointWalletRepository,
+            PointTransactionRepository pointTransactionRepository,
+            PointWalletLockHelper pointWalletLockHelper,
+            Clock clock
+    ) {
+        this(reviewRepository, orderRepository, orderItemRepository, productRepository,
+                pointWalletRepository, pointTransactionRepository, pointWalletLockHelper, null, clock);
     }
 
     public ReviewServiceImpl(
@@ -214,26 +231,31 @@ public class ReviewServiceImpl implements ReviewService {
     @Transactional
     public ReviewVisibilityResponseDTO updateReviewVisibility(Long reviewId, boolean isPublic) {
         List<Review> currentPublicReviews = reviewRepository.findAllPublicLocked();
+        long customPublicCount = customOrderReviewRepository != null
+                ? customOrderReviewRepository.findAllPublicLocked().size()
+                : 0L;
+        long totalCurrentPublic = currentPublicReviews.size() + customPublicCount;
+
         Review review = reviewRepository.findByIdLocked(reviewId)
                 .orElseThrow(() -> new ApiException(ReviewDisputeErrorCode.REVIEW_NOT_FOUND));
 
         boolean alreadyPublic = Boolean.TRUE.equals(review.getIsPublic());
-        long nextPublicCount = currentPublicReviews.size();
+        long nextPublicCount = totalCurrentPublic;
 
         if (isPublic && !alreadyPublic) {
-            if (currentPublicReviews.size() >= MAX_PUBLIC_REVIEWS) {
+            if (totalCurrentPublic >= MAX_PUBLIC_REVIEWS) {
                 throw new ApiException(ReviewDisputeErrorCode.REVIEW_PUBLIC_LIMIT_REACHED);
             }
             review.setIsPublic(true);
             review.setPublicUpdatedAt(Instant.now());
             review = reviewRepository.save(review);
-            nextPublicCount = currentPublicReviews.size() + 1L;
+            nextPublicCount = totalCurrentPublic + 1L;
             log.info("Admin bật công khai đánh giá [{}], tổng công khai: {}/{}", reviewId, nextPublicCount, MAX_PUBLIC_REVIEWS);
         } else if (!isPublic && alreadyPublic) {
             review.setIsPublic(false);
             review.setPublicUpdatedAt(Instant.now());
             review = reviewRepository.save(review);
-            nextPublicCount = Math.max(0L, currentPublicReviews.size() - 1L);
+            nextPublicCount = Math.max(0L, totalCurrentPublic - 1L);
             log.info("Admin ẩn đánh giá [{}] khỏi trang chủ, tổng công khai: {}/{}", reviewId, nextPublicCount, MAX_PUBLIC_REVIEWS);
         }
 
@@ -247,20 +269,75 @@ public class ReviewServiceImpl implements ReviewService {
     @Override
     @Transactional(readOnly = true)
     public List<FeaturedProductReviewDTO> getFeaturedReviews() {
-        return reviewRepository.findFeaturedReviews(PageRequest.of(0, MAX_PUBLIC_REVIEWS)).stream()
-                .map(review -> new FeaturedProductReviewDTO(
-                        review.getId(),
-                        review.getProduct() != null ? review.getProduct().getTitle() : "Sản phẩm PrintHub 3D",
-                        firstNameForFeaturedReview(review.getReviewer().getFullName()),
-                        review.getRating(),
-                        review.getComment(),
-                        review.getImageUrls().stream()
-                                .filter(url -> url != null && (url.startsWith("https://") || url.startsWith("http://")))
-                                .distinct()
-                                .limit(5)
-                                .toList(),
-                        review.getCreatedAt()))
+        Pageable topLimit = PageRequest.of(0, MAX_PUBLIC_REVIEWS);
+        List<Review> productReviews = reviewRepository.findFeaturedReviews(topLimit);
+        if (customOrderReviewRepository == null) {
+            return productReviews.stream()
+                    .map(this::toFeaturedProductDto)
+                    .toList();
+        }
+
+        List<CustomOrderReview> customReviews = customOrderReviewRepository.findFeaturedReviews(topLimit);
+        record SortableFeatured(Instant sortTs, FeaturedProductReviewDTO dto) {}
+        List<SortableFeatured> merged = new ArrayList<>(productReviews.size() + customReviews.size());
+        for (Review r : productReviews) {
+            Instant ts = r.getPublicUpdatedAt() != null ? r.getPublicUpdatedAt() : r.getCreatedAt();
+            merged.add(new SortableFeatured(ts, toFeaturedProductDto(r)));
+        }
+        for (CustomOrderReview cr : customReviews) {
+            Instant ts = cr.getPublicUpdatedAt() != null ? cr.getPublicUpdatedAt() : cr.getCreatedAt();
+            CustomOrder co = cr.getCustomOrder();
+            String title = (co != null && co.getRulerModel() != null && !co.getRulerModel().isBlank())
+                    ? co.getRulerModel().trim() + " (In 3D theo yêu cầu)"
+                    : "Đơn in 3D theo yêu cầu";
+            String reviewerName = cr.getReviewer() != null
+                    ? firstNameForFeaturedReview(cr.getReviewer().getFullName())
+                    : "Khách hàng";
+            List<String> photos = cr.getImageUrls() == null ? List.of() : cr.getImageUrls().stream()
+                    .filter(url -> url != null && (url.startsWith("https://") || url.startsWith("http://")))
+                    .distinct()
+                    .limit(5)
+                    .toList();
+            merged.add(new SortableFeatured(
+                    ts,
+                    new FeaturedProductReviewDTO(
+                            cr.getId(),
+                            title,
+                            reviewerName,
+                            cr.getRating(),
+                            cr.getComment(),
+                            photos,
+                            cr.getCreatedAt()
+                    )
+            ));
+        }
+
+        return merged.stream()
+                .sorted((a, b) -> {
+                    if (a.sortTs() == null && b.sortTs() == null) return 0;
+                    if (a.sortTs() == null) return 1;
+                    if (b.sortTs() == null) return -1;
+                    return b.sortTs().compareTo(a.sortTs());
+                })
+                .limit(MAX_PUBLIC_REVIEWS)
+                .map(SortableFeatured::dto)
                 .toList();
+    }
+
+    private FeaturedProductReviewDTO toFeaturedProductDto(Review review) {
+        return new FeaturedProductReviewDTO(
+                review.getId(),
+                review.getProduct() != null ? review.getProduct().getTitle() : "Sản phẩm PrintHub 3D",
+                firstNameForFeaturedReview(review.getReviewer().getFullName()),
+                review.getRating(),
+                review.getComment(),
+                review.getImageUrls().stream()
+                        .filter(url -> url != null && (url.startsWith("https://") || url.startsWith("http://")))
+                        .distinct()
+                        .limit(5)
+                        .toList(),
+                review.getCreatedAt()
+        );
     }
 
     @Override

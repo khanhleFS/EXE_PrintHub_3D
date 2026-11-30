@@ -4,14 +4,17 @@ import com.fpt.printhub_3d.common.exception.ApiException;
 import com.fpt.printhub_3d.common.exception.CommonErrorCode;
 import com.fpt.printhub_3d.common.exception.ReviewDisputeErrorCode;
 import com.fpt.printhub_3d.dto.review.AdminCustomOrderReviewDTO;
+import com.fpt.printhub_3d.dto.review.AdminReviewSummaryDTO;
 import com.fpt.printhub_3d.dto.review.CustomOrderReviewRequestDTO;
 import com.fpt.printhub_3d.dto.review.CustomOrderReviewResponseDTO;
+import com.fpt.printhub_3d.dto.review.CustomReviewVisibilityResponseDTO;
 import com.fpt.printhub_3d.entity.CustomOrder;
 import com.fpt.printhub_3d.entity.CustomOrderReview;
 import com.fpt.printhub_3d.entity.Enumeration.UserRole;
 import com.fpt.printhub_3d.entity.User;
 import com.fpt.printhub_3d.repository.CustomOrderRepository;
 import com.fpt.printhub_3d.repository.CustomOrderReviewRepository;
+import com.fpt.printhub_3d.repository.ReviewRepository;
 import com.fpt.printhub_3d.service.CustomOrderReviewService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -37,20 +40,32 @@ public class CustomOrderReviewServiceImpl implements CustomOrderReviewService {
     public static final int EDIT_WINDOW_DAYS = 7;
     public static final int MAX_COMMENT_LENGTH = 2000;
     public static final int MAX_IMAGES = 5;
+    public static final int MAX_PUBLIC_REVIEWS = ReviewServiceImpl.MAX_PUBLIC_REVIEWS;
 
     private final CustomOrderRepository customOrderRepository;
     private final CustomOrderReviewRepository customOrderReviewRepository;
+    private final ReviewRepository reviewRepository;
     private final Clock clock;
 
     @Autowired
     public CustomOrderReviewServiceImpl(
             CustomOrderRepository customOrderRepository,
             CustomOrderReviewRepository customOrderReviewRepository,
+            @Autowired(required = false) ReviewRepository reviewRepository,
             @Autowired(required = false) Clock clock
     ) {
         this.customOrderRepository = customOrderRepository;
         this.customOrderReviewRepository = customOrderReviewRepository;
+        this.reviewRepository = reviewRepository;
         this.clock = clock != null ? clock : Clock.systemUTC();
+    }
+
+    public CustomOrderReviewServiceImpl(
+            CustomOrderRepository customOrderRepository,
+            CustomOrderReviewRepository customOrderReviewRepository,
+            Clock clock
+    ) {
+        this(customOrderRepository, customOrderReviewRepository, null, clock);
     }
 
     @Override
@@ -65,7 +80,6 @@ public class CustomOrderReviewServiceImpl implements CustomOrderReviewService {
         }
         validateRequest(request);
 
-        // Khóa dòng CustomOrder trước khi kiểm tra/lưu để chống race condition gửi đồng thời (DG-06)
         CustomOrder order = customOrderRepository.findLockedById(customOrderId)
                 .orElseThrow(() -> new ApiException(ReviewDisputeErrorCode.ORDER_NOT_FOUND,
                         "Không tìm thấy dòng thiết kế in custom ID: " + customOrderId));
@@ -74,7 +88,6 @@ public class CustomOrderReviewServiceImpl implements CustomOrderReviewService {
             throw new ApiException(ReviewDisputeErrorCode.NOT_ORDER_BUYER);
         }
 
-        // Chặn mọi dòng chưa hoàn tất hoặc dòng đã hủy nằm trong checkout đã hoàn tất (DG-04)
         if (!"COMPLETED".equalsIgnoreCase(order.getStatus())) {
             throw new ApiException(ReviewDisputeErrorCode.ORDER_NOT_COMPLETED,
                     "Chỉ có thể đánh giá dòng thiết kế đã giao hàng hoàn tất (COMPLETED)");
@@ -107,6 +120,7 @@ public class CustomOrderReviewServiceImpl implements CustomOrderReviewService {
             review.setRating(request.rating());
             review.setComment(request.comment());
             review.setImageUrls(sanitizedImages);
+            review.setIsPublic(false);
             review.setCreatedAt(now);
             review.setUpdatedAt(now);
             saved = customOrderReviewRepository.save(review);
@@ -141,7 +155,11 @@ public class CustomOrderReviewServiceImpl implements CustomOrderReviewService {
 
     @Override
     @Transactional(readOnly = true)
-    public Page<AdminCustomOrderReviewDTO> getAdminCustomOrderReviews(Short rating, Pageable pageable) {
+    public Page<AdminCustomOrderReviewDTO> getAdminCustomOrderReviews(
+            Short rating,
+            Boolean isPublic,
+            Pageable pageable
+    ) {
         int pageSize = pageable != null ? Math.min(pageable.getPageSize(), 50) : 10;
         int pageNumber = pageable != null ? Math.max(pageable.getPageNumber(), 0) : 0;
         Pageable newestFirst = PageRequest.of(
@@ -149,10 +167,78 @@ public class CustomOrderReviewServiceImpl implements CustomOrderReviewService {
                 pageSize,
                 Sort.by(Sort.Direction.DESC, "createdAt", "id")
         );
-        Page<CustomOrderReview> reviews = rating != null
-                ? customOrderReviewRepository.findByRating(rating, newestFirst)
-                : customOrderReviewRepository.findAllBy(newestFirst);
+
+        Page<CustomOrderReview> reviews;
+        if (rating == null && isPublic == null) {
+            reviews = customOrderReviewRepository.findAllBy(newestFirst);
+        } else if (rating != null && isPublic == null) {
+            reviews = customOrderReviewRepository.findByRating(rating, newestFirst);
+        } else if (rating == null) {
+            reviews = Boolean.TRUE.equals(isPublic)
+                    ? customOrderReviewRepository.findByIsPublicTrue(newestFirst)
+                    : customOrderReviewRepository.findHiddenReviews(newestFirst);
+        } else {
+            reviews = Boolean.TRUE.equals(isPublic)
+                    ? customOrderReviewRepository.findByRatingAndIsPublicTrue(rating, newestFirst)
+                    : customOrderReviewRepository.findHiddenReviewsByRating(rating, newestFirst);
+        }
         return reviews.map(this::toAdminResponse);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public AdminReviewSummaryDTO getAdminCustomReviewSummary() {
+        long total = customOrderReviewRepository.count();
+        long publicCount = customOrderReviewRepository.countByIsPublicTrue();
+        long hiddenCount = Math.max(0L, total - publicCount);
+        return AdminReviewSummaryDTO.builder()
+                .totalReviews(total)
+                .publicCount(publicCount)
+                .hiddenCount(hiddenCount)
+                .maxPublicLimit(MAX_PUBLIC_REVIEWS)
+                .build();
+    }
+
+    @Override
+    @Transactional
+    public CustomReviewVisibilityResponseDTO updateCustomReviewVisibility(Long reviewId, boolean isPublic) {
+        long productPublicCount = reviewRepository != null
+                ? reviewRepository.findAllPublicLocked().size()
+                : 0L;
+        List<CustomOrderReview> currentCustomPublic = customOrderReviewRepository.findAllPublicLocked();
+        long totalCurrentPublic = productPublicCount + currentCustomPublic.size();
+
+        CustomOrderReview review = customOrderReviewRepository.findByIdLocked(reviewId)
+                .orElseThrow(() -> new ApiException(ReviewDisputeErrorCode.REVIEW_NOT_FOUND));
+
+        boolean alreadyPublic = Boolean.TRUE.equals(review.getIsPublic());
+        long nextPublicCount = totalCurrentPublic;
+        Instant now = clock.instant();
+
+        if (isPublic && !alreadyPublic) {
+            if (totalCurrentPublic >= MAX_PUBLIC_REVIEWS) {
+                throw new ApiException(ReviewDisputeErrorCode.REVIEW_PUBLIC_LIMIT_REACHED);
+            }
+            review.setIsPublic(true);
+            review.setPublicUpdatedAt(now);
+            review = customOrderReviewRepository.save(review);
+            nextPublicCount = totalCurrentPublic + 1L;
+            log.info("Admin bật công khai đánh giá đơn custom [{}], tổng công khai: {}/{}",
+                    reviewId, nextPublicCount, MAX_PUBLIC_REVIEWS);
+        } else if (!isPublic && alreadyPublic) {
+            review.setIsPublic(false);
+            review.setPublicUpdatedAt(now);
+            review = customOrderReviewRepository.save(review);
+            nextPublicCount = Math.max(0L, totalCurrentPublic - 1L);
+            log.info("Admin ẩn đánh giá đơn custom [{}] khỏi trang chủ, tổng công khai: {}/{}",
+                    reviewId, nextPublicCount, MAX_PUBLIC_REVIEWS);
+        }
+
+        return CustomReviewVisibilityResponseDTO.builder()
+                .review(toAdminResponse(review))
+                .publicCount(nextPublicCount)
+                .maxPublicLimit(MAX_PUBLIC_REVIEWS)
+                .build();
     }
 
     private void validateRequest(CustomOrderReviewRequestDTO request) {
@@ -221,6 +307,8 @@ public class CustomOrderReviewServiceImpl implements CustomOrderReviewService {
                 .rating(review.getRating())
                 .comment(review.getComment())
                 .imageUrls(copyImageUrls(review))
+                .isPublic(Boolean.TRUE.equals(review.getIsPublic()))
+                .publicUpdatedAt(review.getPublicUpdatedAt())
                 .createdAt(review.getCreatedAt())
                 .updatedAt(review.getUpdatedAt())
                 .build();

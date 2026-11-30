@@ -3,6 +3,7 @@ package com.fpt.printhub_3d.controller;
 import com.fpt.printhub_3d.common.response.ApiResponse;
 import com.fpt.printhub_3d.dto.review.AdminCustomOrderReviewDTO;
 import com.fpt.printhub_3d.dto.review.AdminReviewSummaryDTO;
+import com.fpt.printhub_3d.dto.review.CustomReviewVisibilityResponseDTO;
 import com.fpt.printhub_3d.dto.review.ProductReviewResponseDTO;
 import com.fpt.printhub_3d.dto.review.ReviewVisibilityRequestDTO;
 import com.fpt.printhub_3d.dto.review.ReviewVisibilityResponseDTO;
@@ -55,11 +56,40 @@ public class AdminReviewController {
     @PreAuthorize("hasRole('ADMIN')")
     public ApiResponse<Page<AdminCustomOrderReviewDTO>> getAdminCustomOrderReviews(
             @RequestParam(name = "rating", required = false) @Min(1) @Max(5) Short rating,
+            @RequestParam(name = "isPublic", required = false) Boolean isPublic,
             @PageableDefault(size = 10) Pageable pageable) {
         return ApiResponse.<Page<AdminCustomOrderReviewDTO>>builder()
                 .code(200)
                 .message("Lấy danh sách đánh giá đơn in custom thành công")
-                .result(customOrderReviewService.getAdminCustomOrderReviews(rating, pageable))
+                .result(customOrderReviewService.getAdminCustomOrderReviews(rating, isPublic, pageable))
+                .build();
+    }
+
+    @Operation(summary = "Get admin custom order review visibility summary",
+            security = @SecurityRequirement(name = "Bearer Authentication"))
+    @GetMapping("/custom-orders/summary")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ApiResponse<AdminReviewSummaryDTO> getAdminCustomReviewSummary() {
+        return ApiResponse.<AdminReviewSummaryDTO>builder()
+                .code(200)
+                .message("Lấy thống kê đánh giá đơn custom thành công")
+                .result(customOrderReviewService.getAdminCustomReviewSummary())
+                .build();
+    }
+
+    @Operation(summary = "Toggle custom order review public visibility (shared max 10)",
+            security = @SecurityRequirement(name = "Bearer Authentication"))
+    @PatchMapping("/custom-orders/{id}/visibility")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ApiResponse<CustomReviewVisibilityResponseDTO> updateCustomReviewVisibility(
+            @PathVariable Long id,
+            @Valid @RequestBody ReviewVisibilityRequestDTO request) {
+        return ApiResponse.<CustomReviewVisibilityResponseDTO>builder()
+                .code(200)
+                .message(Boolean.TRUE.equals(request.isPublic())
+                        ? "Đã bật công khai đánh giá đơn custom"
+                        : "Đã ẩn đánh giá đơn custom khỏi trang chủ")
+                .result(customOrderReviewService.updateCustomReviewVisibility(id, Boolean.TRUE.equals(request.isPublic())))
                 .build();
     }
 

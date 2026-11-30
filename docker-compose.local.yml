@@ -1,0 +1,62 @@
+# Chạy trọn bộ Local: Redis + Backend (Spring Boot Java 21) + Frontend (Vite React)
+# Cách 1 (IntelliJ): Mở file này và bấm nút Run màu xanh (>>) ngay dòng `services:`
+# Cách 2 (Terminal): docker compose -f docker-compose.local.yml up --build -d
+
+name: printhub3d-local
+
+services:
+  printhub-redis:
+    image: redis:7-alpine
+    container_name: printhub-local-redis
+    ports:
+      - "6380:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  printhub-be:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: printhub-local-be
+    depends_on:
+      printhub-redis:
+        condition: service_healthy
+    env_file:
+      - .env.local
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      # Gọi SQL Server đang chạy trên máy host Windows (cổng 1433) từ bên trong container
+      DB_HOST: host.docker.internal
+      # Trong mạng nội bộ Docker, BE gọi trực tiếp tên service `printhub-redis` cổng 6379
+      REDIS_HOST: printhub-redis
+      REDIS_PORT: "6379"
+      REDIS_PASSWORD: ""
+      REDIS_SSL: "false"
+    ports:
+      - "8080:8080"
+    restart: unless-stopped
+
+  printhub-fe:
+    build:
+      context: ../exe202-printhub3d-fe/exe-fe
+      dockerfile: Dockerfile.local
+    container_name: printhub-local-fe
+    depends_on:
+      - printhub-be
+    env_file:
+      - ../exe202-printhub3d-fe/exe-fe/.env.local
+    environment:
+      CHOKIDAR_USEPOLLING: "true"
+      WATCHPACK_POLLING: "true"
+    volumes:
+      - ../exe202-printhub3d-fe/exe-fe/src:/app/src
+      - ../exe202-printhub3d-fe/exe-fe/public:/app/public
+      - ../exe202-printhub3d-fe/exe-fe/index.html:/app/index.html
+    ports:
+      - "5173:5173"
+    restart: unless-stopped
