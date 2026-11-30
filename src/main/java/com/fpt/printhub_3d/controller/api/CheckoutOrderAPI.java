@@ -1,6 +1,7 @@
 package com.fpt.printhub_3d.controller.api;
 
 import com.fpt.printhub_3d.common.response.ApiResponse;
+import com.fpt.printhub_3d.dto.checkout.BuyerCancelCheckoutOrderRequestDTO;
 import com.fpt.printhub_3d.dto.checkout.CheckoutOrderConfirmRequestDTO;
 import com.fpt.printhub_3d.dto.checkout.CheckoutOrderCreateRequestDTO;
 import com.fpt.printhub_3d.dto.checkout.CheckoutOrderResponseDTO;
@@ -53,4 +54,14 @@ public interface CheckoutOrderAPI {
     ResponseEntity<ApiResponse<CheckoutOrderResponseDTO>> confirmCheckoutOrder(
             @PathVariable("id") UUID id,
             @Valid @RequestBody CheckoutOrderConfirmRequestDTO request);
+
+    @Operation(
+            summary = "Cancel or decline quotation on checkout order (Buyer)",
+            description = "Khách hàng từ chối báo giá hoặc hủy đơn hàng khi đơn chưa thanh toán.",
+            security = @SecurityRequirement(name = "Bearer Authentication")
+    )
+    @PostMapping("/{id}/cancel")
+    ResponseEntity<ApiResponse<CheckoutOrderResponseDTO>> cancelCheckoutOrder(
+            @PathVariable("id") UUID id,
+            @Valid @RequestBody(required = false) BuyerCancelCheckoutOrderRequestDTO request);
 }

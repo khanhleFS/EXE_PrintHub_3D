@@ -1,6 +1,7 @@
 package com.fpt.printhub_3d.service;
 
 import com.fpt.printhub_3d.dto.checkout.AdminCheckoutOrderStatusRequestDTO;
+import com.fpt.printhub_3d.dto.checkout.BuyerCancelCheckoutOrderRequestDTO;
 import com.fpt.printhub_3d.dto.checkout.CheckoutOrderConfirmRequestDTO;
 import com.fpt.printhub_3d.dto.checkout.CheckoutOrderCreateRequestDTO;
 import com.fpt.printhub_3d.dto.checkout.CheckoutOrderResponseDTO;
@@ -18,6 +19,8 @@ public interface CheckoutOrderService {
     List<CheckoutOrderResponseDTO> getMyCheckoutOrders(User user);
 
     CheckoutOrderResponseDTO confirmCheckoutOrder(User user, UUID id, CheckoutOrderConfirmRequestDTO request);
+
+    CheckoutOrderResponseDTO cancelCheckoutOrder(User user, UUID id, BuyerCancelCheckoutOrderRequestDTO request);
 
     List<CheckoutOrderResponseDTO> getAdminCheckoutOrders(String orderType, String status, String query);
 

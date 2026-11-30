@@ -271,7 +271,8 @@ public class PaymentServiceImpl implements PaymentService {
         boolean quotedPayment = checkoutOrder != null || custom != null || subscriptionPurchase != null;
         if (quotedPayment) {
             QuotePayment.requirePayable(total);
-            if ("CANCELLED".equals(payment.getStatus()) || "EXPIRED".equals(payment.getStatus())
+            boolean subscriptionCancelled = subscriptionPurchase != null && "CANCELLED".equals(payment.getStatus());
+            if (subscriptionCancelled || "EXPIRED".equals(payment.getStatus())
                     || (payment.getExpiresAt() != null && !payment.getExpiresAt().isAfter(Instant.now()))) {
                 throw bad("Giao dịch đã hủy hoặc hết hạn");
             }
@@ -312,7 +313,7 @@ public class PaymentServiceImpl implements PaymentService {
 
         boolean prepared = quotedPayment && "PENDING".equals(payment.getStatus()) && payment.getTransactionId() != null;
         long code = prepared ? Long.parseLong(payment.getTransactionId()) : QuotePayment.nextOrderCode(payments);
-        Instant expiry = prepared && payment.getExpiresAt() != null
+        Instant expiry = (quotedPayment && payment.getExpiresAt() != null && payment.getExpiresAt().isAfter(Instant.now()))
                 ? payment.getExpiresAt() : Instant.now().plusSeconds(900);
 
         String finalReturnUrl = (request.returnUrl() != null && !request.returnUrl().isBlank())
@@ -439,16 +440,20 @@ public class PaymentServiceImpl implements PaymentService {
         }
 
         String targetType = "ORDER";
+        UUID targetOrderId = payment.getOrder() != null ? payment.getOrder().getId() : null;
         String planName = null;
         if (payment.getSubscriptionPurchase() != null) {
             targetType = "SUBSCRIPTION_PURCHASE";
+            targetOrderId = payment.getSubscriptionPurchase().getId();
             if (payment.getSubscriptionPurchase().getPlan() != null) {
                 planName = payment.getSubscriptionPurchase().getPlan().getName();
             }
         } else if (payment.getCustomOrder() != null) {
             targetType = "CUSTOM_ORDER";
+            targetOrderId = payment.getCustomOrder().getId();
         } else if (payment.getCheckoutOrder() != null) {
             targetType = "CHECKOUT_ORDER";
+            targetOrderId = payment.getCheckoutOrder().getId();
         }
 
         Map<String, Object> responseMap = new java.util.HashMap<>();
@@ -461,6 +466,9 @@ public class PaymentServiceImpl implements PaymentService {
             responseMap.put("reconciliationReason", payment.getReconciliationReason());
         }
         responseMap.put("targetType", targetType);
+        if (targetOrderId != null) {
+            responseMap.put("orderId", targetOrderId);
+        }
         if (payment.getSubscriptionPurchase() != null) {
             responseMap.put("purchaseId", payment.getSubscriptionPurchase().getId());
             responseMap.put("purchaseStatus", payment.getSubscriptionPurchase().getStatus());
@@ -507,12 +515,34 @@ public class PaymentServiceImpl implements PaymentService {
             settle(payment, BigDecimal.valueOf(live.getAmountPaid()),
                     receivedAt, live.getStatus() == PaymentLinkStatus.PAID);
         } else if (canCloseQuote(live) && "PENDING".equals(payment.getStatus())) {
-            String status = live.getStatus() == PaymentLinkStatus.EXPIRED ? "EXPIRED" : "CANCELLED";
-            if (isQuotePayment(payment)) {
-                closeQuotePayment(payment, status);
+            if (live.getStatus() == PaymentLinkStatus.EXPIRED) {
+                if (isQuotePayment(payment)) {
+                    closeQuotePayment(payment, "EXPIRED");
+                } else {
+                    closeStandalonePayment(payment, "EXPIRED");
+                }
             } else {
-                closeStandalonePayment(payment, status);
+                // Khách thoát / bấm hủy trên trang QR PayOS: chỉ hủy phiên link thanh toán hiện tại,
+                // KHÔNG hủy đơn hàng để khách có thể mở lại đơn và tạo mã QR mới thanh toán tiếp.
+                cancelPaymentAttemptOnly(payment);
             }
+        }
+    }
+
+    private void cancelPaymentAttemptOnly(Payment payment) {
+        if (!"PENDING".equals(payment.getStatus())) {
+            return;
+        }
+        Instant now = Instant.now();
+        payment.setStatus("CANCELLED");
+        payment.setCheckoutUrl(null);
+        payment.setUpdatedAt(now);
+        payments.save(payment);
+
+        SubscriptionPurchase purchase = payment.getSubscriptionPurchase();
+        if (purchase != null && "PENDING".equals(purchase.getStatus())) {
+            purchase.setStatus("CANCELLED");
+            subscriptionPurchases.save(purchase);
         }
     }
 
@@ -577,7 +607,9 @@ public class PaymentServiceImpl implements PaymentService {
     @Override
     public void expireQuotePayment(String orderCode) {
         Payment payment = lockPayment(orderCode);
-        if ((!isQuotePayment(payment) && payment.getSubscriptionPurchase() == null) || !"PENDING".equals(payment.getStatus())
+        boolean expirableStatus = "PENDING".equals(payment.getStatus())
+                || ("CANCELLED".equals(payment.getStatus()) && isQuotePayment(payment));
+        if ((!isQuotePayment(payment) && payment.getSubscriptionPurchase() == null) || !expirableStatus
                 || payment.getExpiresAt() == null || payment.getExpiresAt().isAfter(Instant.now())) {
             return;
         }
@@ -628,7 +660,8 @@ public class PaymentServiceImpl implements PaymentService {
     }
 
     private void closeQuotePayment(Payment payment, String status) {
-        if (!"PENDING".equals(payment.getStatus())) {
+        if (!"PENDING".equals(payment.getStatus())
+                && !("CANCELLED".equals(payment.getStatus()) && "EXPIRED".equals(status))) {
             return;
         }
         Instant now = Instant.now();

@@ -4,6 +4,7 @@ import com.fpt.printhub_3d.common.exception.ApiException;
 import com.fpt.printhub_3d.common.exception.CheckoutOrderErrorCode;
 import com.fpt.printhub_3d.common.exception.CommonErrorCode;
 import com.fpt.printhub_3d.dto.checkout.AdminCheckoutOrderStatusRequestDTO;
+import com.fpt.printhub_3d.dto.checkout.BuyerCancelCheckoutOrderRequestDTO;
 import com.fpt.printhub_3d.dto.checkout.CheckoutOrderBatchQuoteRequestDTO;
 import com.fpt.printhub_3d.dto.checkout.CheckoutOrderConfirmRequestDTO;
 import com.fpt.printhub_3d.dto.checkout.CheckoutOrderCreateRequestDTO;
@@ -94,6 +95,111 @@ public class CheckoutOrderServiceImpl implements CheckoutOrderService {
     @Override
     public CheckoutOrderResponseDTO confirmCheckoutOrder(User user, UUID id, CheckoutOrderConfirmRequestDTO request) {
         return checkoutOrderQuotationService.confirmCheckoutOrder(user, id, request);
+    }
+
+    @Override
+    public CheckoutOrderResponseDTO cancelCheckoutOrder(User user, UUID id, BuyerCancelCheckoutOrderRequestDTO request) {
+        if (user == null) {
+            throw new ApiException(CommonErrorCode.UNAUTHORIZED, "Vui lòng đăng nhập để thực hiện thao tác");
+        }
+        CheckoutOrder co = checkoutOrderRepository.findLockedById(id)
+                .orElseThrow(() -> new ApiException(CheckoutOrderErrorCode.CHECKOUT_ORDER_NOT_FOUND));
+
+        if (co.getUser() == null || !co.getUser().getId().equals(user.getId())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Bạn không có quyền hủy đơn hàng này");
+        }
+
+        String current = co.getStatus() != null ? co.getStatus().toUpperCase() : "PENDING_QUOTE";
+        if ("CANCELLED".equals(current)) {
+            return checkoutOrderMapper.toDTO(co, null);
+        }
+        if ("EXPIRED".equals(current)) {
+            throw new ApiException(CommonErrorCode.CONFLICT, "Đơn hàng đã hết hạn thanh toán");
+        }
+
+        List<CustomOrder> customs = customOrderRepository.findByCheckoutOrderId(id);
+        List<Order> orders = orderRepository.findByCheckoutOrderId(id);
+        Payment payment = paymentRepository != null
+                ? paymentRepository.findByCheckoutOrderId(id).orElse(null)
+                : null;
+        String paymentStatus = payment != null ? payment.getStatus() : ("PAID".equals(current) ? "SUCCESS" : "PENDING");
+
+        if (payment != null && Payment.PENDING_RECONCILIATION.equals(payment.getStatus())) {
+            throw new ApiException(CommonErrorCode.CONFLICT, "Giao dịch đang chờ đối soát.");
+        }
+
+        boolean isPaid = co.getZeroAmountSettledAt() != null
+                || Set.of("PAID", "PREPARING", "PRINTING", "SHIPPING", "COMPLETED").contains(current)
+                || (payment != null && "SUCCESS".equalsIgnoreCase(paymentStatus));
+        if (isPaid || !Set.of("PENDING_QUOTE", "QUOTED", "CONFIRMED", "PENDING", "PROCESSING").contains(current)) {
+            throw new ApiException(CheckoutOrderErrorCode.CANNOT_CANCEL_CONFIRMED_ORDER);
+        }
+
+        boolean hasActiveQuotes = "QUOTED".equals(current)
+                || customs.stream().anyMatch(c -> "QUOTED".equalsIgnoreCase(c.getStatus()) || "ACCEPTED".equalsIgnoreCase(c.getStatus()));
+        String rawReason = request != null && request.cancelReason() != null ? request.cancelReason().trim() : "";
+        String reason = !rawReason.isEmpty()
+                ? rawReason
+                : (hasActiveQuotes ? "Khách hàng không đồng ý báo giá" : "Khách hàng tự hủy đơn hàng");
+
+        if (payment != null && "PENDING".equals(payment.getStatus()) && "PAYOS".equalsIgnoreCase(payment.getGateway())) {
+            if (payment.getTransactionId() != null && payment.getCheckoutUrl() != null) {
+                try {
+                    paymentService.cancelQuotePayment(payment.getTransactionId(), reason);
+                } catch (RuntimeException ex) {
+                    log.warn("Không thể gọi hủy PayOS cho giao dịch {}: {}", payment.getTransactionId(), ex.getMessage());
+                    payment.setStatus("CANCELLED");
+                    payment.setCheckoutUrl(null);
+                    payment.setUpdatedAt(Instant.now());
+                    if (paymentRepository != null) {
+                        paymentRepository.save(payment);
+                    }
+                }
+            } else {
+                payment.setStatus("CANCELLED");
+                payment.setCheckoutUrl(null);
+                payment.setUpdatedAt(Instant.now());
+                if (paymentRepository != null) {
+                    paymentRepository.save(payment);
+                }
+            }
+        }
+
+        Instant cancelTime = Instant.now();
+        co.setStatus("CANCELLED");
+        co.setCancelReason(reason);
+        co.setCancelledByRole("BUYER");
+        co.setCancelledById(user.getId());
+        co.setCancelledAt(cancelTime);
+        co.setUpdatedAt(cancelTime);
+        checkoutOrderRepository.save(co);
+
+        if (subscriptionBenefitService != null) {
+            subscriptionBenefitService.releaseReservedBenefits(
+                    SubscriptionBenefitService.UsageTargetType.CHECKOUT_ORDER, co.getId());
+        }
+
+        for (CustomOrder c : customs) {
+            if (!"CANCELLED".equalsIgnoreCase(c.getStatus())) {
+                c.setStatus("CANCELLED");
+                c.setCancelReason(reason);
+                c.setCancelledByRole("BUYER");
+                c.setCancelledById(user.getId());
+                c.setCancelledAt(cancelTime);
+                c.setUpdatedAt(cancelTime);
+                customOrderRepository.save(c);
+            }
+        }
+        for (Order o : orders) {
+            if (!"CANCELLED".equalsIgnoreCase(o.getStatus())) {
+                o.setStatus("CANCELLED");
+                o.setUpdatedAt(cancelTime);
+                orderRepository.save(o);
+                inventoryService.releaseActiveReservations(o.getId(), reason, "BUYER_CHECKOUT_CANCEL_" + id);
+            }
+        }
+
+        return checkoutOrderMapper.toDTO(co, null);
     }
 
     @Override

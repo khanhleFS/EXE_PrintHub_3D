@@ -3,6 +3,7 @@ package com.fpt.printhub_3d.controller;
 import com.fpt.printhub_3d.common.response.ApiResponse;
 import com.fpt.printhub_3d.common.util.SecurityUtils;
 import com.fpt.printhub_3d.controller.api.CheckoutOrderAPI;
+import com.fpt.printhub_3d.dto.checkout.BuyerCancelCheckoutOrderRequestDTO;
 import com.fpt.printhub_3d.dto.checkout.CheckoutOrderConfirmRequestDTO;
 import com.fpt.printhub_3d.dto.checkout.CheckoutOrderCreateRequestDTO;
 import com.fpt.printhub_3d.dto.checkout.CheckoutOrderResponseDTO;
@@ -73,6 +74,21 @@ public class CheckoutOrderController implements CheckoutOrderAPI {
         return ResponseEntity.ok(ApiResponse.<CheckoutOrderResponseDTO>builder()
                 .code(200)
                 .message("Xác nhận đơn hàng thành công")
+                .result(response)
+                .build());
+    }
+
+    @Override
+    @PreAuthorize("hasRole('USER') or hasRole('ADMIN')")
+    public ResponseEntity<ApiResponse<CheckoutOrderResponseDTO>> cancelCheckoutOrder(
+            UUID id,
+            BuyerCancelCheckoutOrderRequestDTO request
+    ) {
+        User user = SecurityUtils.getCurrentUser();
+        CheckoutOrderResponseDTO response = checkoutOrderService.cancelCheckoutOrder(user, id, request);
+        return ResponseEntity.ok(ApiResponse.<CheckoutOrderResponseDTO>builder()
+                .code(200)
+                .message("Đã hủy đơn hàng thành công")
                 .result(response)
                 .build());
     }

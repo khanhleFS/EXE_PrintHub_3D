@@ -57,9 +57,15 @@ public interface PaymentRepository extends JpaRepository<Payment, UUID> {
 
     @Query("""
             SELECT p.transactionId FROM Payment p
-            WHERE p.status = 'PENDING' AND p.gateway = 'PAYOS' AND p.expiresAt <= :now
+            WHERE p.gateway = 'PAYOS' AND p.expiresAt <= :now
                   AND p.transactionId IS NOT NULL
-                  AND (p.checkoutOrder IS NOT NULL OR p.customOrder IS NOT NULL OR p.subscriptionPurchase IS NOT NULL)
+                  AND (
+                      (p.status = 'PENDING' AND (p.checkoutOrder IS NOT NULL OR p.customOrder IS NOT NULL OR p.subscriptionPurchase IS NOT NULL))
+                      OR (p.status = 'CANCELLED' AND (
+                          (p.checkoutOrder IS NOT NULL AND p.checkoutOrder.status = 'CONFIRMED')
+                          OR (p.customOrder IS NOT NULL AND p.customOrder.status = 'ACCEPTED')
+                      ))
+                  )
             """)
     List<String> findExpiredQuotePaymentCodes(@Param("now") Instant now);
 }
