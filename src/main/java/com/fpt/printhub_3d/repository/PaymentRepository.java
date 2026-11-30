@@ -57,15 +57,24 @@ public interface PaymentRepository extends JpaRepository<Payment, UUID> {
 
     @Query("""
             SELECT p.transactionId FROM Payment p
-            WHERE p.gateway = 'PAYOS' AND p.expiresAt <= :now
-                  AND p.transactionId IS NOT NULL
-                  AND (
-                      (p.status = 'PENDING' AND (p.checkoutOrder IS NOT NULL OR p.customOrder IS NOT NULL OR p.subscriptionPurchase IS NOT NULL))
-                      OR (p.status = 'CANCELLED' AND (
-                          (p.checkoutOrder IS NOT NULL AND p.checkoutOrder.status = 'CONFIRMED')
-                          OR (p.customOrder IS NOT NULL AND p.customOrder.status = 'ACCEPTED')
-                      ))
-                  )
+            WHERE p.gateway = 'PAYOS' AND p.status = 'PENDING'
+                  AND p.expiresAt <= :now AND p.transactionId IS NOT NULL
+                  AND (p.checkoutOrder IS NOT NULL OR p.customOrder IS NOT NULL OR p.subscriptionPurchase IS NOT NULL)
             """)
-    List<String> findExpiredQuotePaymentCodes(@Param("now") Instant now);
+    List<String> findExpiredPendingQuotePaymentCodes(@Param("now") Instant now);
+
+    @Query("""
+            SELECT p.transactionId FROM Payment p
+            LEFT JOIN p.checkoutOrder co LEFT JOIN p.customOrder c
+            WHERE p.gateway = 'PAYOS' AND p.status = 'CANCELLED'
+                  AND p.expiresAt <= :now AND p.transactionId IS NOT NULL
+                  AND (co.status = 'CONFIRMED' OR c.status = 'ACCEPTED')
+            """)
+    List<String> findExpiredAbandonedQuotePaymentCodes(@Param("now") Instant now);
+
+    default List<String> findExpiredQuotePaymentCodes(Instant now) {
+        java.util.LinkedHashSet<String> codes = new java.util.LinkedHashSet<>(findExpiredPendingQuotePaymentCodes(now));
+        codes.addAll(findExpiredAbandonedQuotePaymentCodes(now));
+        return List.copyOf(codes);
+    }
 }
