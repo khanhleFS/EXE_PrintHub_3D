@@ -232,7 +232,14 @@ public class OrderTransitionPolicy {
                     case "REQUESTED" -> allowed.add("CANCEL");
                     case "QUOTED" -> {
                         allowed.add("ACCEPT");
+                        allowed.add("REQUEST_REQUOTE");
                         allowed.add("CANCEL");
+                    }
+                    case "ACCEPTED" -> {
+                        if (!isPaid) {
+                            allowed.add("REQUEST_REQUOTE");
+                            allowed.add("CANCEL");
+                        }
                     }
                     default -> {}
                 }

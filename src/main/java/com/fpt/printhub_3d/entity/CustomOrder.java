@@ -170,4 +170,15 @@ public class CustomOrder {
 
     @Column(name = "cancelled_at")
     private Instant cancelledAt;
+
+    @Size(max = 1000)
+    @Nationalized
+    @Column(name = "requote_note", length = 1000)
+    private String requoteNote;
+
+    @Column(name = "requote_requested_at")
+    private Instant requoteRequestedAt;
+
+    @Column(name = "requote_count")
+    private Integer requoteCount = 0;
 }

@@ -56,5 +56,8 @@ public record CustomOrderDetailResponseDTO(
         Boolean canEditReview,
         CustomOrderReviewResponseDTO review,
         Integer estimatedRewardPoints,
-        String rewardStatus
+        String rewardStatus,
+        String requoteNote,
+        Instant requoteRequestedAt,
+        Integer requoteCount
 ) {}

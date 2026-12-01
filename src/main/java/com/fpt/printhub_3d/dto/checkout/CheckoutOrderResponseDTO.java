@@ -54,5 +54,8 @@ public record CheckoutOrderResponseDTO(
         PricingBreakdownDTO pricingBreakdown,
         PaymentEvidenceResponseDTO paymentEvidence,
         Integer estimatedRewardPoints,
-        String rewardStatus
+        String rewardStatus,
+        String requoteNote,
+        Instant requoteRequestedAt,
+        Integer requoteCount
 ) {}

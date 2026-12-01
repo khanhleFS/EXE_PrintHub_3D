@@ -4,11 +4,14 @@ import com.fpt.printhub_3d.common.exception.ApiException;
 import com.fpt.printhub_3d.common.exception.CheckoutOrderErrorCode;
 import com.fpt.printhub_3d.common.exception.CommonErrorCode;
 import com.fpt.printhub_3d.common.exception.CustomPrintErrorCode;
+import com.fpt.printhub_3d.dto.custom_prints.CustomOrderDetailResponseDTO;
 import com.fpt.printhub_3d.dto.custom_prints.CustomOrderQuoteRequestDTO;
 import com.fpt.printhub_3d.dto.custom_prints.CustomOrderStatusRequestDTO;
+import com.fpt.printhub_3d.dto.custom_prints.RequoteRequestDTO;
 import com.fpt.printhub_3d.dto.order.PricingBreakdownDTO;
 import com.fpt.printhub_3d.entity.CheckoutOrder;
 import com.fpt.printhub_3d.entity.CustomOrder;
+import com.fpt.printhub_3d.entity.Enumeration.UserRole;
 import com.fpt.printhub_3d.entity.Order;
 import com.fpt.printhub_3d.entity.Payment;
 import com.fpt.printhub_3d.entity.User;
@@ -17,7 +20,9 @@ import com.fpt.printhub_3d.repository.CustomOrderRepository;
 import com.fpt.printhub_3d.repository.OrderRepository;
 import com.fpt.printhub_3d.repository.PaymentRepository;
 import com.fpt.printhub_3d.repository.StoreSettingRepository;
+import com.fpt.printhub_3d.repository.UserRepository;
 import com.fpt.printhub_3d.service.NotificationService;
+import com.fpt.printhub_3d.service.PaymentService;
 import com.fpt.printhub_3d.service.SubscriptionBenefitService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.lang.Nullable;
@@ -44,6 +49,8 @@ public class CustomOrderQuotationService {
     private final @Nullable NotificationService notificationService;
     private final @Nullable OrderEmailEvents emailEvents;
     private final CustomOrderMapper customOrderMapper;
+    private final @Nullable UserRepository userRepository;
+    private final @Nullable PaymentService paymentService;
 
     void quoteCustomOrder(UUID id, CustomOrderQuoteRequestDTO request, User admin) {
         CheckoutOrder parent = checkoutOrderRepository != null
@@ -173,9 +180,101 @@ public class CustomOrderQuotationService {
                     SubscriptionBenefitService.UsageTargetType.CUSTOM_ORDER, order.getId());
             return;
         }
-        Payment payment = new Payment();
+        Payment payment = order.getId() != null
+                ? paymentRepository.findByCustomOrderId(order.getId()).orElseGet(Payment::new)
+                : new Payment();
         payment.setCustomOrder(order);
         QuotePayment.prepare(paymentRepository, payment, snapshot.finalTotal());
+    }
+
+    CustomOrderDetailResponseDTO requestRequote(UUID id, RequoteRequestDTO request, User user) {
+        if (user == null) {
+            throw new ApiException(CommonErrorCode.UNAUTHORIZED, "Vui lòng đăng nhập để thực hiện thao tác");
+        }
+        String note = request != null && request.note() != null ? request.note().trim() : "";
+        if (note.length() < 5) {
+            throw new ApiException(CommonErrorCode.INVALID_INPUT,
+                    "Vui lòng nhập mong muốn hoặc lý do yêu cầu báo giá lại (tối thiểu 5 ký tự).");
+        }
+
+        CustomOrder order = customOrderRepository.findLockedById(id)
+                .orElseThrow(() -> new ApiException(CommonErrorCode.RESOURCE_NOT_FOUND, "Không tìm thấy yêu cầu in"));
+
+        if (order.getBuyer() == null || !order.getBuyer().getId().equals(user.getId())) {
+            throw new ApiException(CommonErrorCode.FORBIDDEN, "Bạn không có quyền yêu cầu báo giá lại cho đơn này");
+        }
+        if (order.getCheckoutOrder() != null) {
+            throw new ApiException(CommonErrorCode.INVALID_INPUT,
+                    "Đơn in thuộc đơn thanh toán gộp — vui lòng gửi yêu cầu báo giá lại trên đơn cha.");
+        }
+
+        String current = order.getStatus() != null ? order.getStatus().toUpperCase() : "REQUESTED";
+        Payment payment = paymentRepository != null
+                ? paymentRepository.findByCustomOrderId(id).orElse(null)
+                : null;
+        if (payment != null && Payment.PENDING_RECONCILIATION.equals(payment.getStatus())) {
+            throw new ApiException(CommonErrorCode.CONFLICT, "Giao dịch đang chờ đối soát, không thể yêu cầu báo giá lại.");
+        }
+
+        boolean isPaid = order.getZeroAmountSettledAt() != null
+                || Set.of("PAID", "PREPARING", "PRINTING", "SHIPPING", "COMPLETED").contains(current)
+                || (payment != null && "SUCCESS".equalsIgnoreCase(payment.getStatus()));
+        if (isPaid || !Set.of("QUOTED", "ACCEPTED").contains(current)) {
+            throw new ApiException(CommonErrorCode.INVALID_INPUT,
+                    "Chỉ có thể yêu cầu báo giá lại khi yêu cầu đã có báo giá và chưa thanh toán.");
+        }
+
+        if (payment != null && "PENDING".equals(payment.getStatus()) && "PAYOS".equalsIgnoreCase(payment.getGateway())) {
+            if (payment.getTransactionId() != null && payment.getCheckoutUrl() != null && paymentService != null) {
+                try {
+                    paymentService.cancelQuotePayment(payment.getTransactionId(), "Khách hàng yêu cầu báo giá lại");
+                } catch (RuntimeException ignored) {
+                }
+            }
+            payment.setStatus("CANCELLED");
+            payment.setCheckoutUrl(null);
+            payment.setUpdatedAt(Instant.now());
+            paymentRepository.save(payment);
+        }
+
+        if ("ACCEPTED".equals(current)) {
+            if (subscriptionBenefitService != null) {
+                subscriptionBenefitService.releaseReservedBenefits(
+                        SubscriptionBenefitService.UsageTargetType.CUSTOM_ORDER, order.getId());
+            }
+            order.setSubtotalAmount(null);
+            order.setDiscountAmount(BigDecimal.ZERO);
+            order.setShippingDiscountAmount(BigDecimal.ZERO);
+            order.setAppliedSubscriptionId(null);
+            order.setAppliedSubscriptionName(null);
+            order.setPriorityProduction(false);
+        }
+
+        Instant now = Instant.now();
+        order.setStatus("REQUESTED");
+        order.setRequoteNote(note);
+        order.setRequoteRequestedAt(now);
+        order.setRequoteCount((order.getRequoteCount() != null ? order.getRequoteCount() : 0) + 1);
+        order.setQuoteVersion(order.getQuoteVersion() + 1);
+        order.setUpdatedAt(now);
+        customOrderRepository.save(order);
+
+        if (notificationService != null && userRepository != null) {
+            String shortId = id.toString().length() >= 8 ? id.toString().substring(0, 8) : id.toString();
+            String buyerLabel = user.getFullName() != null && !user.getFullName().isBlank()
+                    ? user.getFullName() : "Khách hàng";
+            for (User admin : userRepository.findByRole(UserRole.ADMIN)) {
+                notificationService.sendNotification(
+                        admin,
+                        "Khách yêu cầu báo giá lại đơn custom #" + shortId,
+                        buyerLabel + " đề nghị xem xét lại báo giá: " + note,
+                        "CUSTOM_ORDER",
+                        "/admin/orders/" + id + "?kind=CUSTOM"
+                );
+            }
+        }
+
+        return customOrderMapper.toDTO(order);
     }
 
     private void syncParentCheckoutAfterQuote(UUID quotedCustomId, CustomOrder order, CheckoutOrder parent, Instant now) {

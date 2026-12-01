@@ -5,6 +5,7 @@ import com.fpt.printhub_3d.dto.checkout.BuyerCancelCheckoutOrderRequestDTO;
 import com.fpt.printhub_3d.dto.checkout.CheckoutOrderConfirmRequestDTO;
 import com.fpt.printhub_3d.dto.checkout.CheckoutOrderCreateRequestDTO;
 import com.fpt.printhub_3d.dto.checkout.CheckoutOrderResponseDTO;
+import com.fpt.printhub_3d.dto.custom_prints.RequoteRequestDTO;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -64,4 +65,14 @@ public interface CheckoutOrderAPI {
     ResponseEntity<ApiResponse<CheckoutOrderResponseDTO>> cancelCheckoutOrder(
             @PathVariable("id") UUID id,
             @Valid @RequestBody(required = false) BuyerCancelCheckoutOrderRequestDTO request);
+
+    @Operation(
+            summary = "Request re-quote on checkout order (Buyer)",
+            description = "Khách hàng yêu cầu xưởng xem xét báo giá lại kèm ghi chú mong muốn mà không hủy đơn.",
+            security = @SecurityRequirement(name = "Bearer Authentication")
+    )
+    @PostMapping("/{id}/requote")
+    ResponseEntity<ApiResponse<CheckoutOrderResponseDTO>> requestRequoteCheckoutOrder(
+            @PathVariable("id") UUID id,
+            @Valid @RequestBody RequoteRequestDTO request);
 }

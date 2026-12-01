@@ -325,7 +325,9 @@ public class CheckoutOrderQuotationService {
         if (paymentRepository == null) {
             return;
         }
-        Payment payment = new Payment();
+        Payment payment = checkout.getId() != null
+                ? paymentRepository.findByCheckoutOrderId(checkout.getId()).orElseGet(Payment::new)
+                : new Payment();
         payment.setCheckoutOrder(checkout);
         QuotePayment.prepare(paymentRepository, payment, checkout.getTotalAmount());
         checkout.setPaymentExpiresAt(payment.getExpiresAt());

@@ -5,6 +5,7 @@ import com.fpt.printhub_3d.dto.checkout.BuyerCancelCheckoutOrderRequestDTO;
 import com.fpt.printhub_3d.dto.checkout.CheckoutOrderConfirmRequestDTO;
 import com.fpt.printhub_3d.dto.checkout.CheckoutOrderCreateRequestDTO;
 import com.fpt.printhub_3d.dto.checkout.CheckoutOrderResponseDTO;
+import com.fpt.printhub_3d.dto.custom_prints.RequoteRequestDTO;
 import com.fpt.printhub_3d.entity.User;
 
 import java.util.List;
@@ -21,6 +22,8 @@ public interface CheckoutOrderService {
     CheckoutOrderResponseDTO confirmCheckoutOrder(User user, UUID id, CheckoutOrderConfirmRequestDTO request);
 
     CheckoutOrderResponseDTO cancelCheckoutOrder(User user, UUID id, BuyerCancelCheckoutOrderRequestDTO request);
+
+    CheckoutOrderResponseDTO requestRequoteCheckoutOrder(User user, UUID id, RequoteRequestDTO request);
 
     List<CheckoutOrderResponseDTO> getAdminCheckoutOrders(String orderType, String status, String query);
 

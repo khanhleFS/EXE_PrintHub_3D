@@ -21,7 +21,10 @@ final class QuotePayment {
         payment.setGateway("PAYOS");
         payment.setStatus("PENDING");
         payment.setTransactionId(String.valueOf(nextOrderCode(repository)));
-        payment.setCreatedAt(now);
+        payment.setCheckoutUrl(null);
+        if (payment.getCreatedAt() == null) {
+            payment.setCreatedAt(now);
+        }
         payment.setUpdatedAt(now);
         payment.setExpiresAt(now.plusSeconds(900));
         repository.save(payment);

@@ -12,6 +12,8 @@ import java.util.List;
 public record DashboardResponseDTO(
         int orderCount,
         long completedCount,
+        long completedMarketplaceCount,
+        long completedCustomCount,
         BigDecimal paidAmount,
         int customCount,
         int customRequestedCount,

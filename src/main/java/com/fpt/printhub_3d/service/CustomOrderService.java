@@ -17,6 +17,7 @@ public interface CustomOrderService {
     CustomOrderDetailResponseDTO createCustomOrder(User user, CustomOrderCreateRequestDTO request);
     void quoteCustomOrder(UUID id, CustomOrderQuoteRequestDTO request, User admin);
     void updateCustomOrderStatus(UUID id, CustomOrderStatusRequestDTO request, User user);
+    CustomOrderDetailResponseDTO requestRequoteCustomOrder(UUID id, RequoteRequestDTO request, User user);
     RewardCompletionResponseDTO completeRewards(UUID customOrderId);
     CustomOrderFileDTO getCustomOrderFile(UUID id, User currentUser);
 }

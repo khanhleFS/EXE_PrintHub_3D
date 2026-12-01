@@ -86,6 +86,16 @@ public interface CustomOrderAPI {
     ResponseEntity<ApiResponse<RewardCompletionResponseDTO>> completeRewards(@PathVariable UUID id);
 
     @Operation(
+            summary = "Request re-quote on standalone custom order (Buyer)",
+            description = "Khách hàng yêu cầu xưởng báo giá lại đơn custom lẻ kèm ghi chú mong muốn mà không hủy đơn.",
+            security = @SecurityRequirement(name = "Bearer Authentication")
+    )
+    @PostMapping("/api/custom-orders/{id}/requote")
+    ResponseEntity<ApiResponse<CustomOrderDetailResponseDTO>> requestRequoteCustomOrder(
+            @PathVariable UUID id,
+            @Valid @RequestBody RequoteRequestDTO request);
+
+    @Operation(
             summary = "Download 3D model file for custom order",
             description = "Tải tệp thiết kế 3D gốc với tên tệp và phần mở rộng chuẩn xác.",
             security = @SecurityRequirement(name = "Bearer Authentication")

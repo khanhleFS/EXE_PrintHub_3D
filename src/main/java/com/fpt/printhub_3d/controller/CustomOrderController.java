@@ -112,6 +112,21 @@ public class CustomOrderController implements CustomOrderAPI {
     }
 
     @Override
+    @PreAuthorize("hasRole('USER') or hasRole('ADMIN')")
+    public ResponseEntity<ApiResponse<CustomOrderDetailResponseDTO>> requestRequoteCustomOrder(
+            UUID id,
+            RequoteRequestDTO request
+    ) {
+        User user = SecurityUtils.getCurrentUser();
+        CustomOrderDetailResponseDTO result = customOrderService.requestRequoteCustomOrder(id, request, user);
+        return ResponseEntity.ok(ApiResponse.<CustomOrderDetailResponseDTO>builder()
+                .code(200)
+                .message("Đã gửi yêu cầu báo giá lại tới xưởng")
+                .result(result)
+                .build());
+    }
+
+    @Override
     @PreAuthorize("hasRole('ADMIN') or hasRole('USER')")
     public ResponseEntity<ApiResponse<RewardCompletionResponseDTO>> completeRewards(UUID id) {
         RewardCompletionResponseDTO result = customOrderService.completeRewards(id);

@@ -295,6 +295,9 @@ public class CheckoutOrderMapper {
                 .paymentEvidence(PaymentEvidenceResponseDTO.from(payment, order.getZeroAmountSettledAt()))
                 .estimatedRewardPoints(checkoutRewardSnap.estimatedRewardPoints())
                 .rewardStatus(checkoutRewardSnap.rewardStatus())
+                .requoteNote(order.getRequoteNote())
+                .requoteRequestedAt(order.getRequoteRequestedAt())
+                .requoteCount(order.getRequoteCount())
                 .build();
     }
 
@@ -398,6 +401,9 @@ public class CheckoutOrderMapper {
                 .review(reviewMeta.review())
                 .estimatedRewardPoints(rewardSnap.estimatedRewardPoints())
                 .rewardStatus(rewardSnap.rewardStatus())
+                .requoteNote(order.getRequoteNote())
+                .requoteRequestedAt(order.getRequoteRequestedAt())
+                .requoteCount(order.getRequoteCount())
                 .build();
     }
 
@@ -446,6 +452,9 @@ public class CheckoutOrderMapper {
                 allowed.add("CANCEL");
             }
         } else if (isOwner && Set.of("PENDING_QUOTE", "QUOTED", "CONFIRMED").contains(st) && !isPaid) {
+            if (Set.of("QUOTED", "CONFIRMED").contains(st) && !"MARKETPLACE".equals(orderType)) {
+                allowed.add("REQUEST_REQUOTE");
+            }
             allowed.add("CANCEL");
         }
         return new OrderTransitionPolicy.TransitionEvaluation(allowed, blocked);

@@ -9,6 +9,7 @@ import com.fpt.printhub_3d.dto.custom_prints.CustomOrderFileDTO;
 import com.fpt.printhub_3d.dto.custom_prints.CustomOrderQuoteRequestDTO;
 import com.fpt.printhub_3d.dto.custom_prints.CustomOrderResponseDTO;
 import com.fpt.printhub_3d.dto.custom_prints.CustomOrderStatusRequestDTO;
+import com.fpt.printhub_3d.dto.custom_prints.RequoteRequestDTO;
 import com.fpt.printhub_3d.dto.order.RewardCompletionResponseDTO;
 import com.fpt.printhub_3d.entity.CustomOrder;
 import com.fpt.printhub_3d.entity.Enumeration.CustomOrderStatus;
@@ -208,6 +209,11 @@ public class CustomOrderServiceImpl implements CustomOrderService {
         }
 
         sendStatusNotification(id, order, resolvedStatus, user);
+    }
+
+    @Override
+    public CustomOrderDetailResponseDTO requestRequoteCustomOrder(UUID id, RequoteRequestDTO request, User user) {
+        return quotationService.requestRequote(id, request, user);
     }
 
     @Override

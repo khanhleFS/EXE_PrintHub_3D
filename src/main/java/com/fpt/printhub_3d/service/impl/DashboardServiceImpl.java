@@ -39,7 +39,8 @@ public class DashboardServiceImpl implements DashboardService {
         List<CustomOrderDetailResponseDTO> customOrders = all ? customOrderService.getAllCustomOrders() : customOrderService.getMyCustomOrders(user);
 
         BigDecimal paid = BigDecimal.ZERO;
-        long completed = 0;
+        long completedMarketplace = 0;
+        long completedCustom = 0;
         int activePrinting = 0;
         List<DashboardResponseDTO.RecentPrintJobDTO> recentJobs = new ArrayList<>();
 
@@ -48,7 +49,7 @@ public class DashboardServiceImpl implements DashboardService {
                 paid = paid.add(o.totalAmount() != null ? o.totalAmount() : BigDecimal.ZERO);
             }
             if ("COMPLETED".equals(o.status())) {
-                completed++;
+                completedMarketplace++;
             }
             if ("PREPARING".equals(o.status()) || "PRINTING".equals(o.status())) {
                 activePrinting++;
@@ -88,7 +89,7 @@ public class DashboardServiceImpl implements DashboardService {
                 }
             }
             if ("COMPLETED".equals(st)) {
-                completed++;
+                completedCustom++;
             }
             if ("PREPARING".equals(st) || "PRINTING".equals(st)) {
                 activePrinting++;
@@ -115,9 +116,13 @@ public class DashboardServiceImpl implements DashboardService {
         var financialSummary = all ? financialReporting.summarize(period) : null;
         BigDecimal paidAmount = financialSummary != null ? financialSummary.totalCashVnd() : paid;
 
+        long completed = completedMarketplace + completedCustom;
+
         return DashboardResponseDTO.builder()
-                .orderCount(orders.size())
+                .orderCount(orders.size() + customOrders.size())
                 .completedCount(completed)
+                .completedMarketplaceCount(completedMarketplace)
+                .completedCustomCount(completedCustom)
                 .paidAmount(paidAmount)
                 .customCount(customOrders.size())
                 .customRequestedCount(customRequested)

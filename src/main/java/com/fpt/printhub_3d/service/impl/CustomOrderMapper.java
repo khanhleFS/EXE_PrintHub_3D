@@ -266,6 +266,9 @@ public class CustomOrderMapper {
                 .review(reviewMeta.review())
                 .estimatedRewardPoints(rewardSnap.estimatedRewardPoints())
                 .rewardStatus(rewardSnap.rewardStatus())
+                .requoteNote(o.getRequoteNote())
+                .requoteRequestedAt(o.getRequoteRequestedAt())
+                .requoteCount(o.getRequoteCount())
                 .build();
     }
 
